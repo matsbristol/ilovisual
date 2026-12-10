@@ -1,0 +1,4 @@
+__pycache__/
+*.pyc
+drive_report*.html
+.env

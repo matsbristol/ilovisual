@@ -1,0 +1,6 @@
+{
+  "template": "dl380g10-8lff",
+  "image": "dl380g10-8lff.jpg",
+  "corners": [[43, 103], [1622, 50], [1622, 333], [45, 392]],
+  "note": "Pixel positions of the front face's outer corners (rack ears included): top-left, top-right, bottom-right, bottom-left."
+}
