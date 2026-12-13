@@ -2,3 +2,4 @@ __pycache__/
 *.pyc
 drive_report*.html
 .env
+photos/*-check.png

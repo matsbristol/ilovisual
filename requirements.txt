@@ -1,1 +1,4 @@
 requests
+
+# Only for the picture tools (make_pictures.py, add_photo.py):
+#   pip install pillow

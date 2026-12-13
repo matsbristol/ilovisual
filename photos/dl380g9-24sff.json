@@ -1,0 +1,24 @@
+{
+  "template": "dl380g9-24sff",
+  "image": "dl380g9-24sff.png",
+  "corners": [
+    [
+      40.0,
+      40.0
+    ],
+    [
+      1860.0,
+      40.0
+    ],
+    [
+      1860.0,
+      370.9
+    ],
+    [
+      40.0,
+      370.9
+    ]
+  ],
+  "source": "drawn by make_pictures.py",
+  "note": "Outer corners of the front face (rack ears included), in image pixels: top-left, top-right, bottom-right, bottom-left."
+}

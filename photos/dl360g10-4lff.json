@@ -1,0 +1,24 @@
+{
+  "template": "dl360g10-4lff",
+  "image": "dl360g10-4lff.png",
+  "corners": [
+    [
+      40.0,
+      40.0
+    ],
+    [
+      1860.0,
+      40.0
+    ],
+    [
+      1860.0,
+      205.5
+    ],
+    [
+      40.0,
+      205.5
+    ]
+  ],
+  "source": "drawn by make_pictures.py",
+  "note": "Outer corners of the front face (rack ears included), in image pixels: top-left, top-right, bottom-right, bottom-left."
+}

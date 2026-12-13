@@ -1,0 +1,24 @@
+{
+  "template": "dl360pg8-8sff",
+  "image": "dl360pg8-8sff.jpg",
+  "corners": [
+    [
+      63.6,
+      63.6
+    ],
+    [
+      2937.1,
+      63.6
+    ],
+    [
+      2928.5,
+      320.2
+    ],
+    [
+      73.6,
+      320.2
+    ]
+  ],
+  "source": "photo supplied by the user",
+  "note": "Outer corners of the front face (rack ears included), in image pixels: top-left, top-right, bottom-right, bottom-left."
+}

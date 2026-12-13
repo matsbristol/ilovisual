@@ -334,32 +334,178 @@ def evaluate(data, temp_warn=55, life_warn=10):
 
 
 # =========================================================================== chassis templates
-# Coordinates are in a 1650 x 300 unit box covering a 2U front face including rack ears
-# (measured from a real DL380 Gen10 8LFF and rectified). Drive box / bay numbering follows
-# HPE's DL380 Gen10 user guide and the drive-bay ID label on the chassis:
-#   LFF: three rows, top = Box 1, middle = Box 2, bottom = Box 3, bays 1-4 left to right.
-#        On 8LFF models the Box 1 row holds the media bay and LFF power switch module.
-#   SFF: Box 1 | Box 2 | Box 3 side by side, 8 bays each (Box 3 standard).
-W2U, H2U = 1650, 300
+# Front panels live in a 1650-unit-wide box covering the whole front face, rack ears included.
+# Height is 150 units per rack U, so a 1U face is 1650 x 150 and a 2U face is 1650 x 300.
+# One unit is about 0.29 mm on a real 19-inch face, which is what makes a template reusable
+# as the geometry behind a photo: photos/<id>.json names the four corners of that same face
+# in image pixels, and every bay is projected into the photo from these coordinates.
+#
+# Drive box / bay numbering follows HPE's user guide and the drive-bay ID label on the chassis:
+#   1U SFF: two carriers per column, odd bay on top, even bay below, columns left to right.
+#   2U SFF: upright carriers, bays left to right within each box.
+#   LFF:    rows top to bottom, bays 1-4 left to right. On a 2U 8LFF the top row is the media row.
+W, UH, EAR = 1650, 150, 95
+W2U, H2U = W, 2 * UH            # kept for the generic layout
+BEZEL = (100, 1545)             # usable bezel between the rack ears
+
+
+def _ears(h):
+    return [{"type": "ear", "rect": [0, 0, EAR, h]},
+            {"type": "ear", "side": "right", "rect": [W - 100, 0, W, h]}]
+
+
+EARS = _ears(H2U)
 LFF_COLS = [(100, 452), (458, 803), (808, 1183), (1188, 1545)]
-EARS = [{"type": "ear", "rect": [0, 0, 95, 300]},
-        {"type": "ear", "side": "right", "rect": [1550, 0, 1650, 300]}]
 
 
-def _lff_row(box, y0, y1):
-    return [{"box": box, "bay": n + 1, "rect": [x0, y0, x1, y1], "ff": "LFF"}
-            for n, (x0, x1) in enumerate(LFF_COLS)]
+def _spans(a, b, n, gap):
+    """n equal spans filling a..b with `gap` of bezel showing between them."""
+    step = (b - a + gap) / n
+    return [(a + k * step, a + k * step + step - gap) for k in range(n)]
 
 
-def _sff_box(box, x0, x1, y0=34, y1=292):
-    w = (x1 - x0) / 8
-    return [{"box": box, "bay": n + 1, "rect": [x0 + n * w + 2, y0, x0 + (n + 1) * w - 2, y1], "ff": "SFF"}
-            for n in range(8)]
+def _lff_row(box, y0, y1, n=4, x0=100, x1=1545, start=1):
+    return [{"box": box, "bay": start + k, "rect": [cx0, y0, cx1, y1], "ff": "LFF"}
+            for k, (cx0, cx1) in enumerate(_spans(x0, x1, n, 6))]
+
+
+def _sff_box(box, x0, x1, n=8, y0=34, y1=292, start=1):
+    """2U: a run of upright SFF carriers, bays left to right."""
+    return [{"box": box, "bay": start + k, "rect": [cx0, y0, cx1, y1], "ff": "SFF"}
+            for k, (cx0, cx1) in enumerate(_spans(x0, x1, n, 4))]
+
+
+# 1U SFF geometry, measured off the DL360p Gen8 photo: columns on an 80 mm pitch, two
+# 15.75 mm carriers per column. Every 1U SFF panel here reuses it, so one photo profile's
+# corners place the bays on any of them.
+SFF1U_X0, SFF1U_PITCH, SFF1U_W = 109, 274, 245
+SFF1U_ROWS = ((20, 72), (78, 132))
+
+
+def _sff_1u(box, count, first_col=0, start=1, bottom_only=0):
+    """1U: `count` bays as stacked pairs, odd on top. The last `bottom_only` bays sit
+    alone on the bottom row (the columns above them carry the optical / media module)."""
+    bays, col, n = [], first_col, 0
+    paired = count - bottom_only
+    while n < paired:
+        for row in (0, 1):
+            if n >= paired:
+                break
+            x0 = SFF1U_X0 + col * SFF1U_PITCH
+            y0, y1 = SFF1U_ROWS[row]
+            bays.append({"box": box, "bay": start + n, "rect": [x0, y0, x0 + SFF1U_W, y1], "ff": "SFF"})
+            n += 1
+        col += 1
+    for k in range(bottom_only):
+        x0 = SFF1U_X0 + (col + k) * SFF1U_PITCH
+        y0, y1 = SFF1U_ROWS[1]
+        bays.append({"box": box, "bay": start + paired + k, "rect": [x0, y0, x0 + SFF1U_W, y1], "ff": "SFF"})
+    return bays
+
+
+def _panel_1u(x):
+    """The front panel module on the right of a 1U chassis: ports and a label pull tab."""
+    return {"type": "module", "rect": [x, 6, 1545, 144], "label": "",
+            "ports": [{"rect": [x + 26, 24, x + 86, 52], "label": "USB"},
+                      {"rect": [x + 104, 24, x + 158, 52], "label": "iLO"},
+                      {"rect": [x + 26, 92, x + 158, 126], "label": "Serial label"}]}
+
+
+def _media_1u(x0, x1):
+    """The optical-drive / SID strip that sits above bays 7-8 on a 1U 8 SFF chassis."""
+    return {"type": "module", "rect": [x0, 6, x1, 74], "label": "",
+            "ports": [{"rect": [x0 + 14, 14, x0 + 330, 52], "label": "Optical drive / SID"},
+                      {"rect": [x0 + 360, 22, x0 + 404, 44], "label": "Display"},
+                      {"rect": [x0 + 420, 22, x0 + 470, 44], "label": "USB"},
+                      {"rect": [x0 + 486, 22, x0 + 536, 44], "label": "USB"}]}
 
 
 TEMPLATES = {
+    # ------------------------------------------------------------------ 1U, iLO 4 (Gen8)
+    "dl360pg8-8sff": {
+        "title": "ProLiant DL360p Gen8, 8 SFF", "W": W, "H": UH, "u": 1, "gen": "Gen8", "ilo": "iLO 4",
+        "parts": _ears(UH) + [_media_1u(1030, 1545)],
+        "leds": {"uid": [1468, 112], "nic": [1442, 112], "health": [1416, 112], "power": [1512, 112]},
+        "bays": _sff_1u(1, 8, bottom_only=2),
+    },
+    # ------------------------------------------------------------------ 1U, iLO 4 (Gen9)
+    "dl360g9-8sff": {
+        "title": "ProLiant DL360 Gen9, 8 SFF", "W": W, "H": UH, "u": 1, "gen": "Gen9", "ilo": "iLO 4",
+        "parts": _ears(UH) + [_panel_1u(1200)],
+        "leds": {"power": [1240, 70], "health": [1278, 70], "nic": [1316, 70], "uid": [1354, 70]},
+        "bays": _sff_1u(1, 8),
+    },
+    "dl360g9-4lff": {
+        "title": "ProLiant DL360 Gen9, 4 LFF", "W": W, "H": UH, "u": 1, "gen": "Gen9", "ilo": "iLO 4",
+        "parts": _ears(UH) + [_panel_1u(1250)],
+        "leds": {"power": [1290, 70], "health": [1328, 70], "nic": [1366, 70], "uid": [1404, 70]},
+        "bays": _lff_row(1, 14, 136, n=4, x0=100, x1=1230),
+    },
+    # ------------------------------------------------------------------ 1U, iLO 5 (Gen10)
+    "dl360g10-8sff": {
+        "title": "ProLiant DL360 Gen10, 8 SFF", "W": W, "H": UH, "u": 1, "gen": "Gen10", "ilo": "iLO 5",
+        "parts": _ears(UH) + [_panel_1u(1200)],
+        "leds": {"power": [1240, 70], "health": [1278, 70], "nic": [1316, 70], "uid": [1354, 70]},
+        "bays": _sff_1u(1, 8),
+    },
+    "dl360g10-10sff": {
+        "title": "ProLiant DL360 Gen10, 10 SFF", "W": W, "H": UH, "u": 1, "gen": "Gen10", "ilo": "iLO 5",
+        "parts": _ears(UH) + [_panel_1u(1380)],
+        "leds": {"power": [1416, 70], "health": [1448, 70], "nic": [1480, 70], "uid": [1512, 70]},
+        "bays": _sff_1u(1, 8) + _sff_1u(2, 2, first_col=4),
+    },
+    "dl360g10-4lff": {
+        "title": "ProLiant DL360 Gen10, 4 LFF", "W": W, "H": UH, "u": 1, "gen": "Gen10", "ilo": "iLO 5",
+        "parts": _ears(UH) + [_panel_1u(1250)],
+        "leds": {"power": [1290, 70], "health": [1328, 70], "nic": [1366, 70], "uid": [1404, 70]},
+        "bays": _lff_row(1, 14, 136, n=4, x0=100, x1=1230),
+    },
+    # ------------------------------------------------------------------ 1U, iLO 6 (Gen11)
+    "dl360g11-8sff": {
+        "title": "ProLiant DL360 Gen11, 8 SFF", "W": W, "H": UH, "u": 1, "gen": "Gen11", "ilo": "iLO 6",
+        "parts": _ears(UH) + [_panel_1u(1200)],
+        "leds": {"power": [1240, 70], "health": [1278, 70], "nic": [1316, 70], "uid": [1354, 70]},
+        "bays": _sff_1u(1, 8),
+    },
+    # ------------------------------------------------------------------ 2U, iLO 4 (Gen8)
+    "dl380pg8-8sff": {
+        "title": "ProLiant DL380p Gen8, 8 SFF", "W": W, "H": H2U, "u": 2, "gen": "Gen8", "ilo": "iLO 4",
+        "parts": EARS + [
+            {"type": "blank", "rect": [508, 5, 1190, 295], "label": "Box 2 and 3: drive cage blanks"},
+            {"type": "module", "rect": [1196, 5, 1545, 295], "label": "",
+             "ports": [{"rect": [1220, 30, 1520, 86], "label": "Optical drive bay"},
+                       {"rect": [1230, 212, 1290, 242], "label": "USB"},
+                       {"rect": [1310, 212, 1370, 242], "label": "USB"}]}],
+        "leds": {"power": [1400, 150], "health": [1440, 150], "nic": [1480, 150], "uid": [1515, 150]},
+        "bays": _sff_box(1, 100, 504),
+    },
+    "dl380pg8-25sff": {
+        "title": "ProLiant DL380p Gen8, 25 SFF", "W": W, "H": H2U, "u": 2, "gen": "Gen8", "ilo": "iLO 4",
+        "parts": EARS,
+        "leds": {"power": [1575, 60], "health": [1575, 110], "nic": [1575, 160], "uid": [1575, 210]},
+        "bays": _sff_box(1, 100, 1540, n=25),
+    },
+    # ------------------------------------------------------------------ 2U, iLO 4 (Gen9)
+    "dl380g9-12lff": {
+        "title": "ProLiant DL380 Gen9, 12 LFF", "W": W, "H": H2U, "u": 2, "gen": "Gen9", "ilo": "iLO 4",
+        "parts": EARS,
+        "leds": {"health": [1600, 40], "power": [1600, 70], "nic": [1600, 100], "uid": [1600, 130]},
+        "bays": _lff_row(1, 6, 97) + _lff_row(2, 104, 196) + _lff_row(3, 202, 292),
+    },
+    "dl380g9-24sff": {
+        "title": "ProLiant DL380 Gen9, 24 SFF", "W": W, "H": H2U, "u": 2, "gen": "Gen9", "ilo": "iLO 4",
+        "parts": EARS + [
+            {"type": "module", "rect": [1316, 5, 1545, 295], "label": "",
+             "ports": [{"rect": [1340, 30, 1520, 80], "label": "Serial label pull tab"},
+                       {"rect": [1350, 200, 1410, 230], "label": "USB"},
+                       {"rect": [1440, 200, 1500, 230], "label": "USB"}]}],
+        "leds": {"power": [1360, 120], "health": [1400, 120], "nic": [1440, 120], "uid": [1480, 120]},
+        "bays": _sff_box(1, 100, 504) + _sff_box(2, 508, 908) + _sff_box(3, 912, 1312),
+        "box_blank_label": "Box {box}: empty or universal media bay",
+    },
+    # ------------------------------------------------------------------ 2U, iLO 5 (Gen10)
     "dl380g10-8lff": {
-        "title": "ProLiant DL380 Gen10, 8 LFF", "W": W2U, "H": H2U,
+        "title": "ProLiant DL380 Gen10, 8 LFF", "W": W, "H": H2U, "u": 2, "gen": "Gen10", "ilo": "iLO 5",
         "parts": EARS + [
             {"type": "blank", "rect": [100, 5, 452, 100], "label": "Box 1, optional drives"},
             {"type": "blank", "rect": [458, 5, 803, 100]},
@@ -376,13 +522,13 @@ TEMPLATES = {
                 + _lff_row(2, 105, 197) + _lff_row(3, 203, 292),
     },
     "dl380g10-12lff": {
-        "title": "ProLiant DL380 Gen10, 12 LFF", "W": W2U, "H": H2U,
+        "title": "ProLiant DL380 Gen10, 12 LFF", "W": W, "H": H2U, "u": 2, "gen": "Gen10", "ilo": "iLO 5",
         "parts": EARS,
         "leds": {"health": [1600, 40], "power": [1600, 70], "nic": [1600, 100], "uid": [1600, 130]},
         "bays": _lff_row(1, 6, 97) + _lff_row(2, 104, 196) + _lff_row(3, 202, 292),
     },
     "dl380g10-sff": {
-        "title": "ProLiant DL380 Gen10, SFF", "W": W2U, "H": H2U,
+        "title": "ProLiant DL380 Gen10, 8/16/24 SFF", "W": W, "H": H2U, "u": 2, "gen": "Gen10", "ilo": "iLO 5",
         "parts": EARS + [
             {"type": "module", "rect": [1316, 5, 1545, 295], "label": "",
              "ports": [{"rect": [1340, 30, 1520, 80], "label": "Serial label pull tab"},
@@ -392,28 +538,96 @@ TEMPLATES = {
         "bays": _sff_box(1, 100, 504) + _sff_box(2, 508, 908) + _sff_box(3, 912, 1312),
         "box_blank_label": "Box {box}: empty or universal media bay",
     },
+    "dl385g10-24sff": {
+        "title": "ProLiant DL385 Gen10, 8/16/24 SFF", "W": W, "H": H2U, "u": 2, "gen": "Gen10", "ilo": "iLO 5",
+        "parts": EARS + [
+            {"type": "module", "rect": [1316, 5, 1545, 295], "label": "",
+             "ports": [{"rect": [1340, 30, 1520, 80], "label": "Serial label pull tab"},
+                       {"rect": [1350, 200, 1410, 230], "label": "iLO"},
+                       {"rect": [1440, 200, 1500, 230], "label": "USB 3.0"}]}],
+        "leds": {"power": [1360, 120], "health": [1400, 120], "nic": [1440, 120], "uid": [1480, 120]},
+        "bays": _sff_box(1, 100, 504) + _sff_box(2, 508, 908) + _sff_box(3, 912, 1312),
+        "box_blank_label": "Box {box}: empty or universal media bay",
+    },
+    # ------------------------------------------------------------------ 2U, iLO 6 (Gen11)
+    "dl380g11-8sff": {
+        "title": "ProLiant DL380 Gen11, 8 SFF", "W": W, "H": H2U, "u": 2, "gen": "Gen11", "ilo": "iLO 6",
+        "parts": EARS + [
+            {"type": "blank", "rect": [508, 5, 1310, 295], "label": "Box 2 and 3: drive cage blanks"},
+            {"type": "module", "rect": [1316, 5, 1545, 295], "label": "",
+             "ports": [{"rect": [1340, 30, 1520, 80], "label": "Serial label pull tab"},
+                       {"rect": [1350, 200, 1410, 230], "label": "iLO"},
+                       {"rect": [1440, 200, 1500, 230], "label": "USB 3.0"}]}],
+        "leds": {"power": [1360, 120], "health": [1400, 120], "nic": [1440, 120], "uid": [1480, 120]},
+        "bays": _sff_box(1, 100, 504),
+    },
 }
 
+# Model names iLO reports, matched left to right. The first entry whose words all appear in
+# the model string wins; bay counts then pick between that model's layouts.
+MATCH = [
+    (("dl360", "gen11"), {"sff": "dl360g11-8sff"}),
+    (("dl360", "gen10"), {"sff": "dl360g10-8sff", "sff10": "dl360g10-10sff", "lff": "dl360g10-4lff"}),
+    (("dl360", "gen9"), {"sff": "dl360g9-8sff", "lff": "dl360g9-4lff"}),
+    (("dl360p", "gen8"), {"sff": "dl360pg8-8sff"}),
+    (("dl360", "gen8"), {"sff": "dl360pg8-8sff"}),
+    (("dl380", "gen11"), {"sff": "dl380g11-8sff"}),
+    (("dl385", "gen10"), {"sff": "dl385g10-24sff"}),
+    (("dl380", "gen10"), {"sff": "dl380g10-sff", "lff8": "dl380g10-8lff", "lff12": "dl380g10-12lff"}),
+    (("dl380", "gen9"), {"sff": "dl380g9-24sff", "lff12": "dl380g9-12lff"}),
+    (("dl380p", "gen8"), {"sff": "dl380pg8-8sff", "sff25": "dl380pg8-25sff"}),
+    (("dl380", "gen8"), {"sff": "dl380pg8-8sff", "sff25": "dl380pg8-25sff"}),
+]
 
-def detect_chassis(data, override=None):
-    if override:
-        if override not in TEMPLATES and override != "generic":
-            sys.exit(f"Unknown chassis '{override}'. Choose from: {', '.join(TEMPLATES)}, generic")
-        return override, "set with --chassis"
-    model = (data["system"]["model"] or "").lower()
+
+def model_library():
+    """One row per built-in front panel, for --list-models and the picker in the report."""
+    rows = []
+    for tid, t in TEMPLATES.items():
+        ff = sorted({b["ff"] for b in t["bays"]})
+        rows.append({"id": tid, "title": t["title"], "gen": t.get("gen", ""), "ilo": t.get("ilo", ""),
+                     "u": t.get("u", 2), "bays": len(t["bays"]), "ff": "/".join(ff),
+                     "boxes": sorted({b["box"] for b in t["bays"]})})
+    return rows
+
+
+def front_boxes(data):
     boxes = {}
     for e in data["enclosures"]:
         boxes[e["box"]] = max(boxes.get(e["box"], 0), e["bays"] or 0)
     for d in data["drives"]:
         if d["box"]:
             boxes[d["box"]] = max(boxes.get(d["box"], 0), d["bay"] or 0)
-    front = {b: n for b, n in boxes.items() if b in (1, 2, 3)}
-    if "dl380" in model and "gen10" in model and "plus" not in model and front:
-        if max(front.values()) > 4:
-            return "dl380g10-sff", f"front boxes {sorted(front)} have up to {max(front.values())} bays (SFF)"
-        if front.get(1, 0) > 2:
-            return "dl380g10-12lff", "Box 1 holds 4 LFF bays"
-        return "dl380g10-8lff", f"LFF drives in front boxes {sorted(front)}, Box 1 is the media row"
+    return {b: n for b, n in boxes.items() if b in (1, 2, 3)}
+
+
+def detect_chassis(data, override=None):
+    if override:
+        if override not in TEMPLATES and override != "generic":
+            sys.exit(f"Unknown chassis '{override}'. Run --list-models to see them all.")
+        return override, "set with --chassis"
+    model = (data["system"]["model"] or "").lower().replace("-", " ")
+    front = front_boxes(data)
+    widest = max(front.values()) if front else 0
+    lff = any(d["ff"] == "LFF" for d in data["drives"] if d.get("ff")) or widest in (0, 4)
+    for words, picks in MATCH:
+        if not all(w in model for w in words):
+            continue
+        if "plus" in model and "plus" not in " ".join(words):
+            break                      # a Gen10 Plus is a different chassis: fall through to generic
+        if "sff25" in picks and (widest > 20 or sum(front.values()) > 20):
+            return picks["sff25"], f"front boxes hold {sum(front.values())} bays, so the 25 SFF front"
+        if "sff10" in picks and (widest > 8 or 2 in front):
+            return picks["sff10"], f"front boxes {sorted(front)} hold {sum(front.values())} SFF bays"
+        if widest > 4:
+            return picks["sff"], f"front boxes {sorted(front)} have up to {widest} bays (SFF)"
+        if "lff12" in picks and front.get(1, 0) > 2:
+            return picks["lff12"], "Box 1 holds 4 LFF bays"
+        if "lff8" in picks:
+            return picks["lff8"], f"LFF drives in front boxes {sorted(front)}, Box 1 is the media row"
+        if "lff" in picks and lff:
+            return picks["lff"], f"{widest} LFF bays in Box 1"
+        return picks["sff"], f"model name matched {' '.join(words)}"
     return "generic", "no matching template for this model; drawn as a generic grid"
 
 
@@ -428,7 +642,7 @@ def generic_template(data, columns=4):
                       x0 + (k % columns + 1) * w - 3, y0 + (k // columns + 1) * h - 3]}
             for k, d in enumerate(drives)]
     return {"title": data["system"]["model"] or "Server", "W": W2U, "H": H2U, "parts": EARS,
-            "leds": {}, "bays": bays}
+            "leds": {}, "bays": bays, "u": 2, "gen": "", "ilo": ""}
 
 
 # ---- photo overlay via a perspective (homography) transform
@@ -514,9 +728,8 @@ def _label_point(b):
     return x0 + (x1 - x0) * 0.25, y0 + (y1 - y0) * 0.5
 
 
-def build_panel(data, override=None, columns=4, photo_profile=None, use_photo=True):
-    tpl_id, reason = detect_chassis(data, override)
-    tpl = TEMPLATES.get(tpl_id) or generic_template(data, columns)
+def fit_panel(data, tpl_id, tpl, reason, photo_profile=None, use_photo=True):
+    """Put this server's drives into one chassis template's bays."""
     index = {(d["box"], d["bay"]): i for i, d in enumerate(data["drives"])}
     bays, placed = [], set()
     for b in tpl["bays"]:
@@ -524,8 +737,9 @@ def build_panel(data, override=None, columns=4, photo_profile=None, use_photo=Tr
         if i is not None:
             placed.add(i)
         bays.append(dict(b, drive=i, led_at=_led_point(b), label_at=_label_point(b)))
-    data["panel"] = {
+    return {
         "id": tpl_id, "title": tpl["title"], "reason": reason, "W": tpl["W"], "H": tpl["H"],
+        "u": tpl.get("u", 2), "gen": tpl.get("gen", ""), "ilo": tpl.get("ilo", ""),
         "parts": tpl["parts"], "leds": tpl.get("leds", {}), "bays": bays,
         "box_blank_label": tpl.get("box_blank_label"),
         "boxes_present": sorted({d["box"] for d in data["drives"] if d["box"]} |
@@ -533,6 +747,28 @@ def build_panel(data, override=None, columns=4, photo_profile=None, use_photo=Tr
         "photo": load_photo(tpl_id, tpl, photo_profile) if use_photo and tpl_id in TEMPLATES else None,
         "unplaced": [i for i in range(len(data["drives"])) if i not in placed],
     }
+
+
+def build_panel(data, override=None, columns=4, photo_profile=None, use_photo=True, picker=True):
+    """The detected panel in data['panel'], plus every other model in data['panels']
+    so the report's model picker can redraw the same drives on another chassis."""
+    tpl_id, reason = detect_chassis(data, override)
+    tpl = TEMPLATES.get(tpl_id) or generic_template(data, columns)
+    data["panel"] = fit_panel(data, tpl_id, tpl, reason, photo_profile, use_photo)
+    panels = {tpl_id: data["panel"]}
+    if picker:
+        for other, otpl in TEMPLATES.items():
+            if other != tpl_id:
+                panels[other] = fit_panel(data, other, otpl, "chosen in the model picker",
+                                          None, use_photo)
+        if tpl_id != "generic":
+            panels["generic"] = fit_panel(data, "generic", generic_template(data, columns),
+                                          "chosen in the model picker", None, False)
+    data["panels"] = panels
+    data["library"] = [r for r in model_library() if r["id"] in panels] + \
+                      ([{"id": "generic", "title": "Generic grid, one tile per drive", "gen": "",
+                         "ilo": "any", "u": 0, "bays": len(data["drives"]), "ff": "–", "boxes": []}]
+                       if "generic" in panels and tpl_id != "generic" else [])
     return data
 
 
@@ -659,7 +895,9 @@ def serve(fetch, port, interval):
         def do_GET(self):
             if self.path.startswith("/api/data"):
                 payload = dict(state["data"], poll_error=state["error"])
-                payload["panel"] = dict(payload["panel"], photo=None)  # page keeps the photo it loaded
+                # the page keeps the pictures it loaded; only the drive data is re-sent
+                payload["panels"] = {k: dict(v, photo=None) for k, v in payload["panels"].items()}
+                payload["panel"] = payload["panels"][payload["panel"]["id"]]
                 body, ctype = json.dumps(payload).encode(), "application/json"
             else:
                 body = render_html(state["data"], live=True, interval=interval).encode()
@@ -691,12 +929,27 @@ def main():
     p.add_argument("--check", action="store_true", help="one-line status + Nagios exit code")
     p.add_argument("--temp-warn", type=int, default=55, help="drive temperature warning, °C")
     p.add_argument("--life-warn", type=int, default=10, help="SSD life-left warning, %%")
-    p.add_argument("--chassis", help=f"force a front panel: {', '.join(TEMPLATES)}, generic")
+    p.add_argument("--chassis", help="force a front panel (see --list-models)")
+    p.add_argument("--list-models", action="store_true", help="list the built-in front panels and exit")
+    p.add_argument("--no-picker", action="store_true",
+                   help="report holds only the detected model, not the whole picker")
     p.add_argument("--columns", type=int, default=4, help="bays per row for the generic layout")
     p.add_argument("--photo-profile", help="photo profile JSON (default photos/<chassis>.json)")
     p.add_argument("--no-photo", action="store_true", help="always use the drawn front panel")
     p.add_argument("--demo", action="store_true", help="use built-in sample data")
     a = p.parse_args()
+
+    if a.list_models:
+        print(f"{'--chassis':<17}{'Generation':<12}{'iLO':<8}{'U':>2}  {'Bays':>5}  {'Form':<9}Picture")
+        for r in model_library():
+            pic = os.path.join(HERE, "photos", f"{r['id']}.json")
+            src = "–"
+            if os.path.exists(pic):
+                with open(pic, encoding="utf-8") as f:
+                    src = json.load(f).get("source", "photos/" + r["id"] + ".json")
+            print(f"{r['id']:<17}{r['gen']:<12}{r['ilo']:<8}{r['u']:>2}  {r['bays']:>5}  {r['ff']:<9}{src}")
+        print(f"{'generic':<17}{'any':<12}{'any':<8}{'–':>2}  {'–':>5}  {'–':<9}drawn grid, any other model")
+        return
 
     if not a.demo and not a.host:
         p.error("--host is required (or use --demo)")
@@ -709,7 +962,8 @@ def main():
         with client as c:
             data = collect(c, a.host or "demo")
         evaluate(data, a.temp_warn, a.life_warn)
-        return build_panel(data, a.chassis, a.columns, a.photo_profile, not a.no_photo)
+        return build_panel(data, a.chassis, a.columns, a.photo_profile, not a.no_photo,
+                           picker=not a.no_picker)
 
     if a.serve:
         serve(fetch, a.serve, a.interval)
@@ -726,7 +980,8 @@ def main():
               "POST once since the last iLO reset.", file=sys.stderr)
 
     if a.json:
-        data["panel"]["photo"] = bool(data["panel"]["photo"])
+        data["panels"] = {k: dict(v, photo=bool(v["photo"])) for k, v in data["panels"].items()}
+        data["panel"] = data["panels"][data["panel"]["id"]]
         print(json.dumps(data, indent=2))
     elif a.check:
         print(check_line(data))
@@ -781,7 +1036,16 @@ h1{font:600 2rem/1.1 var(--sans);margin:0}
 .dot.ok{background:var(--ok)} .dot.warn{background:var(--warn)} .dot.crit{background:var(--crit)}
 
 .panelbar{display:flex;flex-wrap:wrap;gap:8px 16px;align-items:center;justify-content:space-between;margin-bottom:10px}
-.panelbar p{margin:0;color:var(--muted);font-size:.9rem}
+.panelbar p{margin:0;color:var(--muted);font-size:.9rem;flex:1 1 220px}
+.pick{display:flex;align-items:center;gap:8px;font-size:.9rem}
+.pick label{color:var(--muted)}
+.pick select{font:inherit;font-size:.9rem;color:var(--ink);background:var(--card);border:1px solid var(--line);
+  border-radius:8px;padding:6px 10px;max-width:min(58vw,340px)}
+.pick select:focus-visible{outline:3px solid var(--focus);outline-offset:1px}
+.pick button{font:500 .85rem var(--sans);color:var(--ink);background:none;border:0;
+  border-bottom:1px solid var(--line);cursor:pointer;padding:2px 0}
+.pick button[hidden]{display:none}
+.swapped{margin:-6px 0 10px;font-size:.88rem;color:var(--muted)}
 .seg{display:inline-flex;border:1px solid var(--line);border-radius:8px;overflow:hidden}
 .seg button{font:500 .9rem var(--sans);color:var(--ink);background:var(--card);border:0;padding:6px 14px;cursor:pointer}
 .seg button[aria-pressed="true"]{background:var(--ink);color:var(--page)}
@@ -857,9 +1121,15 @@ footer{margin-top:22px;color:var(--muted);font-size:.85rem}
 
   <div class="panelbar">
     <p id="chassis"></p>
+    <div class="pick" id="pick">
+      <label for="modelpick">Server model</label>
+      <select id="modelpick"></select>
+      <button type="button" id="modelreset" hidden>Back to detected</button>
+    </div>
     <div class="seg" id="viewseg" role="group" aria-label="Front panel view"></div>
   </div>
   <div class="panelwrap" id="panel"></div>
+  <p class="swapped" id="swapped"></p>
   <div class="legend" id="legend"></div>
   <div class="unplaced" id="unplaced"></div>
 
@@ -873,9 +1143,16 @@ footer{margin-top:22px;color:var(--muted);font-size:.85rem}
 <script>
 let DATA = __DATA__;
 const LIVE = __LIVE__, INTERVAL = __INTERVAL__;
-const PHOTO = DATA.panel.photo;          // kept across live refreshes
-let sel = null, view = PHOTO ? "photo" : "diagram";
-try { const v = localStorage.getItem("ilo-drives-view"); if (v === "diagram" || (v === "photo" && PHOTO)) view = v; } catch (e) {}
+let PANELS = DATA.panels || {[DATA.panel.id]: DATA.panel};
+const DETECTED = DATA.panel.id;
+const PHOTOS = {};                       // pictures are embedded once and kept across live refreshes
+Object.entries(PANELS).forEach(([k, p]) => { if (p.photo) PHOTOS[k] = p.photo; });
+let panelId = DETECTED;
+const cur = () => PANELS[panelId] || PANELS[DETECTED];
+const curPhoto = () => PHOTOS[panelId];
+let sel = null, view = "photo";
+try { const v = localStorage.getItem("ilo-drives-view"); if (v === "diagram" || v === "photo") view = v; } catch (e) {}
+try { const m = localStorage.getItem("ilo-drives-model"); if (m && PANELS[m]) panelId = m; } catch (e) {}
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
 const LABEL = {ok:"Healthy", warn:"Needs attention", crit:"Failed"};
@@ -963,30 +1240,30 @@ function bayPhoto(q, b, d){
     <text x="${q.label[0]}" y="${q.label[1]+f*.26}" class="lbl sub" font-size="${f*.17}" stroke-width="${f*.05}">${esc(d.media||"")} ${d.rpm?esc((d.rpm/1000).toFixed(1).replace(/\.0$/,""))+"k":""}</text>`;
 }
 
-function boxLabels(P, photo){
+function boxLabels(P, ph){
   const seen = {}; let s = "";
   P.bays.forEach(b => {
     const [x0,y0,x1,y1] = b.rect;
     if(b.bay!==1 || seen[b.box] || (b.optional && b.drive==null)) return;
     if((y1-y0)>(x1-x0)){                       // SFF boxes sit side by side: label above the box
-      if(photo || (P.box_blank_label && !P.boxes_present.includes(b.box))) return;
+      if(ph || (P.box_blank_label && !P.boxes_present.includes(b.box))) return;
       const same = P.bays.filter(o=>o.box===b.box), right = Math.max(...same.map(o=>o.rect[2]));
       seen[b.box] = 1;
       s += `<text x="${(x0+right)/2}" y="${y0-9}" text-anchor="middle" class="lbl sub" font-size="17" stroke-width="3">Box ${b.box}</text>`;
       return;
     }
-    const q = photo ? PHOTO.bays[b.box+":"+b.bay] : null;
-    if(photo && !q) return;
+    const q = ph ? ph.bays[b.box+":"+b.bay] : null;
+    if(ph && !q) return;
     seen[b.box] = 1;
-    const pt = photo ? q.edge : [x0-8, (y0+y1)/2], f = (photo ? q.size : (y1-y0))*.19;
+    const pt = ph ? q.edge : [x0-8, (y0+y1)/2], f = (ph ? q.size : (y1-y0))*.19;
     s += `<text transform="translate(${pt[0]},${pt[1]}) rotate(-90)" text-anchor="middle" class="lbl sub" font-size="${f}" stroke-width="${f*.22}">Box ${b.box}</text>`;
   });
   return s;
 }
 
 function panelSVG(opts={}){
-  const P = DATA.panel, photo = !opts.mini && view==="photo" && PHOTO;
-  const W = photo ? PHOTO.w : P.W, H = photo ? PHOTO.h : P.H;
+  const P = cur(), ph = (!opts.mini && view==="photo") ? curPhoto() : null, photo = !!ph;
+  const W = photo ? ph.w : P.W, H = photo ? ph.h : P.H;
   let s = `<svg viewBox="0 0 ${W} ${H}" xmlns="http://www.w3.org/2000/svg" ${opts.mini?'aria-hidden="true"':'role="group" aria-label="Front panel of '+esc(P.title)+'"'}>${opts.mini?"":DEFS}`;
   if(opts.mini){
     const shown = P.bays.filter(b => !(b.optional && b.drive==null) && !(P.box_blank_label && !P.boxes_present.includes(b.box)));
@@ -1000,13 +1277,13 @@ function panelSVG(opts={}){
       s += `<rect x="${b.rect[0]+4}" y="${b.rect[1]+4}" width="${b.rect[2]-b.rect[0]-8}" height="${b.rect[3]-b.rect[1]-8}" rx="6" fill="${fill}"/>`; });
     return s + "</svg>";
   }
-  s += photo ? `<image href="${PHOTO.src}" x="0" y="0" width="${W}" height="${H}"/>`
+  s += photo ? `<image href="${ph.src}" x="0" y="0" width="${W}" height="${H}"/>`
              : `<rect x="0" y="0" width="${W}" height="${H}" rx="8" fill="var(--steel)"/>` + diagramParts(P) + emptyBoxes(P);
   P.bays.forEach(b => {
     const i = b.drive, d = i!=null ? DATA.drives[i] : null;
     if(b.optional && !d) return;
     if(!photo && P.box_blank_label && !P.boxes_present.includes(b.box)) return;
-    const q = photo ? PHOTO.bays[b.box+":"+b.bay] : null;
+    const q = photo ? ph.bays[b.box+":"+b.bay] : null;
     if(photo && !q) return;
     const poly = photo ? q.quad : rectPts(b.rect);
     const led = photo ? q.led : b.led_at, r = photo ? Math.max(4, q.size*.07) : Math.min(b.rect[3]-b.rect[1], b.rect[2]-b.rect[0])*.09;
@@ -1018,12 +1295,32 @@ function panelSVG(opts={}){
       ${photo ? bayPhoto(q, b, d) : ""}
       <circle class="led ${d ? d.led : "off"}" cx="${led[0]}" cy="${led[1]}" r="${r}"/></g>`;
   });
-  s += boxLabels(P, photo) + systemLeds(P, photo ? PHOTO.leds : P.leds);
+  s += boxLabels(P, ph) + systemLeds(P, photo ? ph.leds : P.leds);
   return s + "</svg>";
 }
 
+function renderPicker(){
+  const lib = DATA.library || [], groups = new Map();
+  lib.forEach(r => { const g = r.u===1 ? "1U rack" : r.u===2 ? "2U rack" : "Other";
+    if(!groups.has(g)) groups.set(g, []); groups.get(g).push(r); });
+  $("pick").hidden = lib.length < 2;
+  $("modelpick").innerHTML = [...groups].map(([g, rs]) => `<optgroup label="${esc(g)}">` + rs.map(r =>
+    `<option value="${esc(r.id)}"${r.id===panelId?" selected":""}>${esc(r.title)}${
+      r.id===DETECTED ? " — detected" : ""}${PHOTOS[r.id] ? "" : " (diagram only)"}</option>`).join("") +
+    `</optgroup>`).join("");
+  $("modelpick").onchange = e => {
+    panelId = e.target.value; sel = null;
+    try { localStorage.setItem("ilo-drives-model", panelId); } catch (err) {}
+    render();
+  };
+  const reset = $("modelreset");
+  reset.hidden = panelId === DETECTED;
+  reset.onclick = () => { panelId = DETECTED; sel = null;
+    try { localStorage.removeItem("ilo-drives-model"); } catch (err) {} render(); };
+}
+
 function render(){
-  const s = DATA.system, drives = DATA.drives, P = DATA.panel;
+  const s = DATA.system, drives = DATA.drives, P = cur();
   document.title = (s.hostname || DATA.host) + " drives";
   $("title").textContent = s.hostname || DATA.host;
   $("facts").innerHTML = [["Model", s.model], ["Serial", s.serial], ["iLO", s.ilo], ["Power", s.power]]
@@ -1033,7 +1330,12 @@ function render(){
     <span>${drives.length} drives, ${size(raw)} raw${bad?`, ${bad} need${bad==1?"s":""} attention`:""}</span></div>`;
 
   $("chassis").textContent = `${P.title} front panel (${P.reason})`;
-  $("viewseg").innerHTML = PHOTO ? ["photo","diagram"].map(v=>`<button data-v="${v}" aria-pressed="${view===v}">${v==="photo"?"Photo":"Diagram"}</button>`).join("") : "";
+  renderPicker();
+  const shown = P.bays.filter(b => b.drive!=null).length;
+  $("swapped").textContent = panelId===DETECTED ? "" :
+    `Showing this server's ${drives.length} drives on a ${P.title}: ${shown} land in a front bay, ` +
+    `${drives.length-shown} do not fit this chassis.`;
+  $("viewseg").innerHTML = curPhoto() ? ["photo","diagram"].map(v=>`<button data-v="${v}" aria-pressed="${view===v}">${v==="photo"?"Photo":"Diagram"}</button>`).join("") : "";
   $("viewseg").querySelectorAll("button").forEach(b => b.onclick = () => { view=b.dataset.v; try{localStorage.setItem("ilo-drives-view",view)}catch(e){} render(); });
   $("panel").innerHTML = panelSVG();
   $("panel").querySelectorAll("g[data-i]").forEach(g => {
@@ -1111,7 +1413,12 @@ function renderTable(){
 
 render();
 if(LIVE) setInterval(async () => {
-  try { const r = await fetch("/api/data", {cache:"no-store"}); if(r.ok){ DATA = await r.json(); render(); } }
+  try { const r = await fetch("/api/data", {cache:"no-store"});
+        if(r.ok){ DATA = await r.json();
+          PANELS = DATA.panels || {[DATA.panel.id]: DATA.panel};
+          Object.entries(PHOTOS).forEach(([k, p]) => { if(PANELS[k]) PANELS[k].photo = p; });
+          if(!PANELS[panelId]) panelId = DATA.panel.id;
+          render(); } }
   catch(e){ $("foot").innerHTML += ' <span class="stale">Dashboard server unreachable.</span>'; }
 }, INTERVAL*1000);
 </script>
